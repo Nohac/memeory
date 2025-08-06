@@ -235,20 +235,36 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, mut app: App) -> io::Result<(
 fn ui(f: &mut Frame, app: &mut App) {
     let size = f.size();
 
-    // Take only top processes to avoid overwhelming the display
-    let process_data = app.process_data.iter().take(20).collect::<Vec<_>>();
+    // Show all processes
+    let process_data = app.process_data.iter().collect::<Vec<_>>();
 
-    // Calculate the maximum bar width
-    const BAR_WIDTH: usize = 20;
+    // Get column widths
+    let column_constraints = vec![
+        Constraint::Percentage(15), // Process name
+        Constraint::Percentage(10), // Memory
+        Constraint::Percentage(10), // Thread count
+        Constraint::Percentage(15), // Usage bar
+        Constraint::Percentage(50), // Command
+    ];
+
+    // Calculate the available width for the usage bar column
+    let usage_column_width = match column_constraints[3] {
+        Constraint::Percentage(p) => (size.width as f32 * (p as f32 / 100.0)) as usize,
+        Constraint::Length(l) => l as usize,
+        _ => 20, // Fallback
+    };
+
+    // Adjust for borders and padding
+    let bar_width = usage_column_width.saturating_sub(10); // Subtract space for brackets and percentage
 
     let rows: Vec<Row> = process_data
         .iter()
         .map(|process| {
             let memory_str = format_memory(process.memory);
 
-            // Create a progress bar with consistent length
-            let filled_blocks = ((process.memory_percent / 100.0) * BAR_WIDTH as f64) as usize;
-            let empty_blocks = BAR_WIDTH - filled_blocks;
+            // Create a progress bar with dynamic length based on column width
+            let filled_blocks = ((process.memory_percent / 100.0) * bar_width as f64) as usize;
+            let empty_blocks = bar_width.saturating_sub(filled_blocks);
 
             let gauge_text = format!(
                 "[{}{}] {:.1}%",
@@ -256,7 +272,6 @@ fn ui(f: &mut Frame, app: &mut App) {
                 " ".repeat(empty_blocks),
                 process.memory_percent
             );
-
             // Format thread count with process count if they differ
             let threads_text = if process.process_count > 1 {
                 format!("{} ({}p)", process.thread_count, process.process_count)
@@ -277,27 +292,18 @@ fn ui(f: &mut Frame, app: &mut App) {
     let header = Row::new(vec!["Process", "Memory", "Threads", "Usage", "Command"])
         .style(Style::default().fg(Color::Yellow));
 
-    // Calculate column widths
-    let table = Table::new(
-        rows,
-        vec![
-            Constraint::Percentage(15), // Process name
-            Constraint::Percentage(10), // Memory
-            Constraint::Percentage(10), // Thread count
-            Constraint::Percentage(15), // Usage bar
-            Constraint::Percentage(50), // Command
-        ],
-    )
-    .header(header)
-    .block(
-        Block::default()
-            .title(format!(
-                "Process Memory Usage - Updated: {}",
-                app.last_update_time
-            ))
-            .borders(Borders::ALL),
-    )
-    .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    // Use the same column constraints for the table
+    let table = Table::new(rows, column_constraints)
+        .header(header)
+        .block(
+            Block::default()
+                .title(format!(
+                    "Process Memory Usage - Updated: {}",
+                    app.last_update_time
+                ))
+                .borders(Borders::ALL),
+        )
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
 
     f.render_stateful_widget(table, size, &mut app.table_state);
 
